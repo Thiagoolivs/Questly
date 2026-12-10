@@ -1,3 +1,5 @@
+<p align="center"><img src="frontend/public/icon-192.png" width="96" alt="Questly" /></p>
+
 # 🎯 Questly
 
 > App de hábitos, rotinas e treino que recompensa a **constância** — sozinho, em
@@ -100,6 +102,23 @@ Apagar um registro devolve o XP e os pontos exatos e tira a publicação do feed
 Apagar um hábito leva o histórico dele junto; para só dar uma folga existe
 **pausar**, que preserva o passado.
 
+## 🔵 Marca e capa
+
+O símbolo é um **Q que também é um anel de progresso**: o anel quase fechado é
+o desafio em andamento, e a perna do Q são pontos, um por dia de constância.
+Preto e Blue Glow (`#4B45F4`), como o resto do app.
+
+- `frontend/src/brand/marca.js`: a geometria do símbolo (única fonte de verdade).
+- `frontend/src/brand/capa.js`: a tela de abertura. O mesmo markup aparece no
+  `index.html` antes do JavaScript, no React enquanto a sessão carrega e nas
+  imagens de abertura do iPhone, então a abertura não pisca.
+- `npm run brand` (em `frontend/`) gera em `public/` os ícones (any, maskable,
+  Apple, favicon), as capas do iPhone (`capa/`) e a prévia de link (`og.png`).
+  Rode de novo se mudar a marca ou a capa.
+
+O backend põe o endereço absoluto na imagem da prévia (`og:image`) ao servir a
+página, para o convite mandado pelo WhatsApp aparecer com a capa.
+
 ## 🛠️ Tecnologias
 
 - **Backend:** Python · FastAPI · SQLAlchemy 2 · Alembic · SQLite (ou Postgres via `DATABASE_URL`)
@@ -127,6 +146,7 @@ questly/
         ├── pages/          # MeuDia, Plano, Grupo, Feed, Perfil + sub-páginas (ConfigGrupo, PessoasGrupo…)
         ├── components/     # Toast (Desfazer), Confirmar, EscolherProntos, Sheet…
         ├── design-system/  # componentes e tokens
+        ├── brand/          # marca e capa (ícones e aberturas saem daqui)
         ├── store.jsx       # estado global
         └── api.js          # cliente da API
 ```
@@ -171,6 +191,7 @@ VITE_API_URL=http://SEU_IP:8000
 | `DATABASE_URL` | Usa Postgres em vez do SQLite local |
 | `QUESTLY_DB` | Caminho do arquivo SQLite |
 | `FRONTEND_DIST` | Onde está o `dist` que o backend serve |
+| `APP_BASE_URL` | Endereço público do app, usado nos links de e-mail e na prévia de link |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `GROQ_API_KEY` | Liga os recursos de IA |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | Liga o Web Push |
 | `REMINDER_HOURS` / `WATER_REMINDER_HOURS` | Horas (UTC) dos lembretes |

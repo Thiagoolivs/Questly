@@ -111,6 +111,13 @@ input, select, textarea { font-family: inherit; }
   gap: 16px;
 }
 .center { align-items: center; justify-content: center; text-align: center; }
+/* A marca com brilho (components/Marca.jsx): o SVG ocupa a largura dada. */
+.marca-brilho { display: inline-block; line-height: 0; }
+.marca-brilho svg { display: block; width: 100%; height: auto; }
+.auth-luz {
+  position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(100% 52% at 50% 108%, rgba(164,159,248,.7) 0%, rgba(75,69,244,.42) 28%, rgba(75,69,244,.1) 56%, transparent 78%);
+}
 .screen.center { min-height: 60dvh; }
 .self-start { align-self: flex-start; }
 .row { display: flex; align-items: center; gap: 12px; }
