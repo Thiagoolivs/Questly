@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useApp } from '../store.jsx'
 import { api } from '../api.js'
 import { Avatar, Button, Card, Chip, Icon, IconButton, Input, ListRow } from '../design-system/components/index.js'
@@ -17,8 +17,10 @@ const ALTURA_PODIO = 76 // a faixa dos degraus: todos terminam na mesma linha
  * embaixo do placar.
  */
 export default function Grupo() {
-  const { group } = useApp()
+  const { group, groups, selectGroup } = useApp()
+  const navigate = useNavigate()
   const aviso = useToast()
+  const [trocando, setTrocando] = useState(false)
   const [dados, setDados] = useState(null)
   const [metas, setMetas] = useState(null)
   const [duelo, setDuelo] = useState(null)
@@ -91,6 +93,25 @@ export default function Grupo() {
     >
       <header style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-5)' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
+          {/* O nome abre a troca de grupo: sem isso, quem entrava num grupo
+              não tinha mais caminho para o outro, nem para criar um novo. */}
+          <button
+            type="button"
+            onClick={() => setTrocando(true)}
+            aria-label={`Trocar de grupo (atual: ${group.name})`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 'var(--space-3)',
+              maxWidth: '100%',
+              padding: 0,
+              border: 0,
+              background: 'none',
+              cursor: 'pointer',
+              color: 'inherit',
+              textAlign: 'left',
+            }}
+          >
           <h1
             style={{
               margin: 0,
@@ -106,6 +127,8 @@ export default function Grupo() {
           >
             {group.name}
           </h1>
+            <Icon name="chevron-down" size={20} color="var(--text-tertiary)" />
+          </button>
           <p
             style={{
               margin: '2px 0 0',
@@ -116,6 +139,7 @@ export default function Grupo() {
           >
             {group.member_count ?? ranking.length ?? 1}{' '}
             {(group.member_count ?? 1) === 1 ? 'participante' : 'participantes'}
+            {group.role && group.role !== 'member' ? ` · ${(group.role_label || '').toLowerCase()}` : ''}
             {dados ? ` · ${dados.period}` : ''}
           </p>
         </div>
@@ -242,7 +266,7 @@ export default function Grupo() {
         />
       )}
 
-      {group.rules?.invite && group.invite_code ? (
+      {group.rules?.invite && group.invite_code && group.invites_open !== false ? (
         <Card>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-5)' }}>
             <div style={{ minWidth: 0 }}>
@@ -287,10 +311,52 @@ export default function Grupo() {
             <ListRow icon="message-square" title="Conversa" subtitle="Combinar treino, provocar, comemorar" onClick={() => {}} />
           </Link>
           <Link to="/mural" style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
-            <ListRow icon="image" title="Mural" subtitle="As fotos do grupo" onClick={() => {}} divider={false} />
+            <ListRow icon="image" title="Mural" subtitle="As fotos do grupo" onClick={() => {}} />
+          </Link>
+          <Link to="/grupo/pessoas" style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
+            <ListRow
+              icon="users"
+              title="Pessoas"
+              subtitle={group.is_admin ? 'Quem administra, quem participa, remover alguém' : 'Quem está aqui e quem administra'}
+              onClick={() => {}}
+              divider={false}
+            />
           </Link>
         </Card>
       </section>
+
+      {trocando && (
+        <Sheet title="Seus grupos" onClose={() => setTrocando(false)}>
+          <Card pad="0 var(--pad-card)">
+            {groups.map((g, i) => (
+              <ListRow
+                key={g.id}
+                icon="users"
+                title={g.name}
+                subtitle={`${g.member_count} ${g.member_count === 1 ? 'participante' : 'participantes'} · ${g.role_label ?? (g.role === 'owner' ? 'Dono' : 'Membro')}`}
+                divider={i < groups.length - 1}
+                chevron={false}
+                trailing={g.id === group.id ? <Icon name="check" size={18} color="var(--blue-glow)" /> : null}
+                onClick={() => {
+                  if (g.id !== group.id) selectGroup(g.id)
+                  setTrocando(false)
+                }}
+              />
+            ))}
+          </Card>
+          <Button
+            variant="secondary"
+            fullWidth
+            iconLeft="plus"
+            onClick={() => {
+              setTrocando(false)
+              navigate('/grupos')
+            }}
+          >
+            Criar ou entrar em outro grupo
+          </Button>
+        </Sheet>
+      )}
     </div>
   )
 }
@@ -635,7 +701,9 @@ function MetasDoGrupo({ metas, onCriar, onEncerrar }) {
                     {meta.done ? ' · alcançada' : meta.ended ? ' · encerrada' : ` · ${meta.days_left} dias`}
                   </div>
                 </div>
-                <IconButton icon="trash" tone="bare" size={30} label={`Encerrar ${meta.title}`} onClick={() => onEncerrar(meta.id)} />
+                {meta.can_end !== false ? (
+                  <IconButton icon="trash" tone="bare" size={30} label={`Encerrar ${meta.title}`} onClick={() => onEncerrar(meta.id)} />
+                ) : null}
               </div>
 
               <div style={{ marginTop: 'var(--space-5)', height: 6, borderRadius: 999, background: 'var(--surface-input)', overflow: 'hidden' }}>

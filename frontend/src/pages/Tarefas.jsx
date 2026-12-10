@@ -154,7 +154,9 @@ export default function Tarefas() {
             {podeConcluir ? (
               <IconButton icon="camera" label="Anexar foto" size={32} disabled={busy} onClick={() => attachPhoto(t.id)} />
             ) : null}
-            <IconButton icon="x" tone="bare" label="Remover tarefa" size={32} disabled={busy} onClick={() => setApagando(t)} />
+            {t.can_delete !== false ? (
+              <IconButton icon="x" tone="bare" label="Remover tarefa" size={32} disabled={busy} onClick={() => setApagando(t)} />
+            ) : null}
           </div>
         }
       />

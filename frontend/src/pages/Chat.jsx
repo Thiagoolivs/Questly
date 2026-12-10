@@ -13,7 +13,8 @@ function timeLabel(iso) {
 }
 
 export default function Chat() {
-  const { groupId, myId, loading } = useApp()
+  const { groupId, myId, loading, group } = useApp()
+  const modera = !!group?.is_admin
   const aviso = useToast()
   const [messages, setMessages] = useState([])
   const [text, setText] = useState('')
@@ -122,7 +123,7 @@ export default function Chat() {
                 {m.text && <div className="chat-text">{m.text}</div>}
                 <div className="chat-time">
                   {timeLabel(m.created_at)}
-                  {mine && (
+                  {(mine || modera) && (
                     <button
                       type="button"
                       className="chat-del"
@@ -171,7 +172,7 @@ export default function Chat() {
 
       {apagando && (
         <Confirmar
-          titulo="Apagar esta mensagem?"
+          titulo={apagando.player_id === myId ? 'Apagar esta mensagem?' : `Apagar a mensagem de ${apagando.name}?`}
           descricao="Ela some do chat para todo mundo do grupo."
           onConfirmar={() => apagar(apagando)}
           onFechar={() => setApagando(null)}

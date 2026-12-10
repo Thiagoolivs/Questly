@@ -77,18 +77,31 @@ def test_ordem_cronologica():
 
 
 def test_so_o_autor_apaga_o_proprio_comentario():
+    """Entre quem só participa, cada um apaga o seu."""
     g, dono, outro, item = _grupo_com_item()
+    terceiro = _auth("Terceiro")
+    c.post("/api/groups/join", json={"invite_code": g["invite_code"]}, headers=terceiro)
     meu = c.post(f"/api/groups/{g['id']}/activities/{item['id']}/comments",
                  headers=outro, json={"text": "meu comentário"}).json()["comments"][0]
 
     alheio = c.delete(f"/api/groups/{g['id']}/activities/{item['id']}/comments/{meu['id']}",
-                      headers=dono)
+                      headers=terceiro)
     assert alheio.status_code == 403
 
     proprio = c.delete(f"/api/groups/{g['id']}/activities/{item['id']}/comments/{meu['id']}",
                        headers=outro)
     assert proprio.status_code == 200
     assert proprio.json()["comments"] == []
+
+
+def test_quem_administra_modera_comentario_alheio():
+    g, dono, outro, item = _grupo_com_item()
+    alheio = c.post(f"/api/groups/{g['id']}/activities/{item['id']}/comments",
+                    headers=outro, json={"text": "passou do ponto"}).json()["comments"][0]
+    r = c.delete(f"/api/groups/{g['id']}/activities/{item['id']}/comments/{alheio['id']}",
+                 headers=dono)
+    assert r.status_code == 200
+    assert r.json()["comments"] == []
 
 
 def test_quem_nao_e_do_grupo_nao_comenta():

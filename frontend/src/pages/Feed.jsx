@@ -28,7 +28,9 @@ function rotuloDoDia(iso) {
 }
 
 export default function Feed() {
-  const { groupId, myId } = useApp()
+  const { groupId, myId, group } = useApp()
+  // Quem administra modera: apaga publicação e comentário de qualquer pessoa.
+  const modera = !!group?.is_admin
   const aviso = useToast()
   const [itens, setItens] = useState(null)
   const [tipos, setTipos] = useState([])
@@ -163,6 +165,7 @@ export default function Feed() {
                   tipos={tipos}
                   groupId={groupId}
                   myId={myId}
+                  modera={modera}
                   onZoom={setZoom}
                   onErro={setErro}
                   onAtualizar={(mudanca) => atualizar(a.id, mudanca)}
@@ -176,8 +179,10 @@ export default function Feed() {
 
       {apagando && (
         <Confirmar
-          titulo="Apagar esta publicação?"
-          descricao="Ela sai do feed com a foto, as reações e os comentários. O que ela contava (treino, tarefa, desafio) continua registrado — para desfazer aquilo, é na tela onde foi feito."
+          titulo={apagando.membership_id === myId ? 'Apagar esta publicação?' : `Apagar a publicação de ${apagando.author}?`}
+          descricao={apagando.membership_id === myId
+            ? 'Ela sai do feed com a foto, as reações e os comentários. O que ela contava (treino, tarefa, desafio) continua registrado — para desfazer aquilo, é na tela onde foi feito.'
+            : 'Ela sai do feed para todo mundo, com a foto, as reações e os comentários. O que ela contava continua registrado na conta de quem publicou.'}
           onConfirmar={() => apagarPublicacao(apagando)}
           onFechar={() => setApagando(null)}
         />
@@ -205,7 +210,7 @@ export default function Feed() {
   )
 }
 
-function ItemDoFeed({ item, tipos, groupId, myId, onZoom, onErro, onAtualizar, onApagar }) {
+function ItemDoFeed({ item, tipos, groupId, myId, modera, onZoom, onErro, onAtualizar, onApagar }) {
   const [abrindoReacoes, setAbrindoReacoes] = useState(false)
   const [comentando, setComentando] = useState(false)
   const [texto, setTexto] = useState('')
@@ -256,7 +261,7 @@ function ItemDoFeed({ item, tipos, groupId, myId, onZoom, onErro, onAtualizar, o
             <div style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)', color: 'var(--text-primary)' }}>
               <span style={{ fontWeight: 'var(--fw-semibold)' }}>{item.author}</span> {item.text}
             </div>
-            {item.membership_id === myId && (
+            {(item.membership_id === myId || modera) && (
               <IconButton icon="trash" tone="bare" label="Apagar publicação" size={28} onClick={onApagar} />
             )}
           </div>
@@ -407,7 +412,7 @@ function ItemDoFeed({ item, tipos, groupId, myId, onZoom, onErro, onAtualizar, o
                       {c.text}
                     </span>
                   </div>
-                  {c.membership_id === myId && (
+                  {(c.membership_id === myId || modera) && (
                     <IconButton icon="x" label="Apagar comentário" size={24} tone="bare" onClick={() => apagar(c.id)} />
                   )}
                 </div>

@@ -43,6 +43,21 @@ Interface **mobile-first**, instalável como app (PWA).
 - ⚔️ **Duelo da semana**: você contra outra pessoa do grupo, sorteado toda segunda.
 - 🗞️ **Retrospectiva do grupo**: o app posta o pódio da semana no feed.
 - 🎲 **Desafio do dia** por área (Física, Mental, Social, Relação, Espiritual), sorteado igual para todos.
+- 🔀 **Troca de grupo**: tocar no nome do grupo mostra os seus espaços e o caminho para criar ou entrar em outro.
+
+**A administração**
+- 👑 **Três papéis**: **dono** (exclui o grupo, decide quem administra, passa o grupo adiante),
+  **admin** (administra o desafio) e **membro** (participa). Num casal os dois administram.
+- 🛠️ **Controle do desafio** (admin): regras e janela, **encerrar agora**, **começar um novo**
+  ciclo de 7 a 90 dias, e o **catálogo** do que pode cair no sorteio — dá para tirar um
+  desafio específico, seja do app, da IA ou do próprio grupo.
+- 🧑‍⚖️ **Moderação** (admin): apagar publicação, comentário e mensagem de qualquer pessoa;
+  encerrar meta e tarefa de qualquer pessoa (quem participa encerra só as suas).
+- 🚪 **Porta de entrada** (admin): renomear o grupo, **fechar convites**, **trocar o código**
+  (o antigo para de funcionar) e **remover** quem só participa — tirar outro admin é com o dono.
+- 👋 **Sair e excluir**: qualquer pessoa sai quando quiser (o dono que sai passa o grupo
+  para quem já administra); o dono **exclui** o grupo digitando o nome. Hábitos, rotinas,
+  agenda, treinos registrados e XP continuam na conta de cada um.
 
 **O olhar para trás**
 - 📈 **Sua semana**: retrospectiva com números, comparação com a semana anterior e o melhor dia.
@@ -79,7 +94,7 @@ Regra do app: **tudo que é feito pode ser desfeito**, e o caminho de volta
 depende de quanto custa.
 
 - **Tem volta** → acontece na hora e o aviso do rodapé oferece **Desfazer**: marcar/desmarcar hábito e rotina, concluir compromisso, água, refeição, tarefa, descanso.
-- **Não tem volta** → folha de confirmação que **diz o que se perde**: apagar hábito, rotina, plano de treino, publicação do feed, registro de atividade.
+- **Não tem volta** → folha de confirmação que **diz o que se perde**: apagar hábito, rotina, plano de treino, publicação do feed, registro de atividade, sair do grupo, remover alguém. Excluir o grupo pede o nome dele digitado.
 
 Apagar um registro devolve o XP e os pontos exatos e tira a publicação do feed.
 Apagar um hábito leva o histórico dele junto; para só dar uma folga existe
@@ -97,7 +112,7 @@ Apagar um hábito leva o histórico dele junto; para só dar uma folga existe
 questly/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py         # rotas
+│   │   ├── main.py         # rotas (inclui papéis e administração do grupo)
 │   │   ├── models.py       # ORM
 │   │   ├── scoring.py      # desafio do grupo (áreas, conquistas)
 │   │   ├── scoring_v2.py   # esforço, XP, constância e marcos de sequência
@@ -109,7 +124,7 @@ questly/
 │   └── tests/              # pytest
 └── frontend/
     └── src/
-        ├── pages/          # MeuDia, Plano, Grupo, Feed, Perfil + sub-páginas
+        ├── pages/          # MeuDia, Plano, Grupo, Feed, Perfil + sub-páginas (ConfigGrupo, PessoasGrupo…)
         ├── components/     # Toast (Desfazer), Confirmar, EscolherProntos, Sheet…
         ├── design-system/  # componentes e tokens
         ├── store.jsx       # estado global
@@ -193,6 +208,15 @@ no CI a cada PR.
 | `GET` `POST` | `/api/groups/{g}/targets` | Metas somadas pelo grupo |
 | `GET` | `/api/groups/{g}/duel` | O duelo desta semana |
 | `POST` | `/api/training/plans` | Plano de treino por IA |
+| `GET` | `/api/groups/{g}/members` | Pessoas, papéis e o que eu posso fazer com cada uma |
+| `PUT` `DELETE` | `/api/groups/{g}` | Renomear / fechar convites (admin) · excluir o grupo (dono) |
+| `POST` | `/api/groups/{g}/invite-code` | Código de convite novo (admin) |
+| `PUT` | `/api/groups/{g}/members/{m}/role` | Dar ou tirar a administração (dono) |
+| `POST` | `/api/groups/{g}/transfer` | Passar o grupo para outra pessoa (dono) |
+| `DELETE` | `/api/groups/{g}/members/{m}` | Remover alguém do grupo (admin) |
+| `POST` | `/api/groups/{g}/leave` | Sair do grupo |
+| `POST` | `/api/groups/{g}/challenge/end`, `/challenge/restart` | Encerrar o desafio agora / começar outro (admin) |
+| `GET` `POST` | `/api/groups/{g}/challenges/catalog`, `/challenges/block` | O que pode cair no sorteio / tirar ou devolver um desafio (admin) |
 
 A lista completa e interativa fica em `/docs`.
 
