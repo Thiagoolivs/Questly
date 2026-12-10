@@ -143,9 +143,16 @@ export default function Grupo() {
             {dados ? ` · ${dados.period}` : ''}
           </p>
         </div>
-        <Link to="/grupo/config" style={{ flex: 'none' }}>
-          <IconButton icon="settings" label="Configurações do grupo" size={36} />
-        </Link>
+        {/* Criar ou entrar em outro grupo fica à vista, ao lado da engrenagem:
+            escondido só no nome do grupo, ninguém achava. */}
+        <div style={{ display: 'flex', gap: 'var(--space-4)', flex: 'none' }}>
+          <Link to="/grupos?acao=criar">
+            <IconButton icon="plus" label="Criar ou entrar em outro grupo" size={36} />
+          </Link>
+          <Link to="/grupo/config">
+            <IconButton icon="settings" label="Configurações do grupo" size={36} />
+          </Link>
+        </div>
       </header>
 
       {erro ? (
@@ -325,6 +332,33 @@ export default function Grupo() {
         </Card>
       </section>
 
+      <section>
+        <TituloSecao>Seus grupos</TituloSecao>
+        <Card pad="0 var(--pad-card)">
+          {groups.length > 1 ? (
+            <ListRow
+              icon="repeat"
+              title="Trocar de grupo"
+              subtitle={`Você está em ${groups.length} grupos`}
+              onClick={() => setTrocando(true)}
+            />
+          ) : null}
+          <ListRow
+            icon="plus"
+            title="Criar um grupo ou dupla"
+            subtitle="Para competir com outra turma ou com uma pessoa só"
+            onClick={() => navigate('/grupos?acao=criar')}
+          />
+          <ListRow
+            icon="log-in"
+            title="Entrar com código"
+            subtitle="Recebeu um convite? Use o código dele"
+            onClick={() => navigate('/grupos?acao=entrar')}
+            divider={false}
+          />
+        </Card>
+      </section>
+
       {trocando && (
         <Sheet title="Seus grupos" onClose={() => setTrocando(false)}>
           <Card pad="0 var(--pad-card)">
@@ -344,17 +378,30 @@ export default function Grupo() {
               />
             ))}
           </Card>
-          <Button
-            variant="secondary"
-            fullWidth
-            iconLeft="plus"
-            onClick={() => {
-              setTrocando(false)
-              navigate('/grupos')
-            }}
-          >
-            Criar ou entrar em outro grupo
-          </Button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            <Button
+              variant="secondary"
+              fullWidth
+              iconLeft="plus"
+              onClick={() => {
+                setTrocando(false)
+                navigate('/grupos?acao=criar')
+              }}
+            >
+              Criar um grupo ou dupla
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth
+              iconLeft="log-in"
+              onClick={() => {
+                setTrocando(false)
+                navigate('/grupos?acao=entrar')
+              }}
+            >
+              Entrar com código
+            </Button>
+          </div>
         </Sheet>
       )}
     </div>

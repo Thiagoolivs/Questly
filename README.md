@@ -45,7 +45,7 @@ Interface **mobile-first**, instalável como app (PWA).
 - ⚔️ **Duelo da semana**: você contra outra pessoa do grupo, sorteado toda segunda.
 - 🗞️ **Retrospectiva do grupo**: o app posta o pódio da semana no feed.
 - 🎲 **Desafio do dia** por área (Física, Mental, Social, Relação, Espiritual), sorteado igual para todos.
-- 🔀 **Troca de grupo**: tocar no nome do grupo mostra os seus espaços e o caminho para criar ou entrar em outro.
+- 🔀 **Seus grupos**: o **+** no topo da aba Grupo e a seção *Seus grupos*, no fim dela, levam direto a criar uma dupla, um grupo ou um espaço só seu, ou a entrar com código. Tocar no nome do grupo troca entre os seus espaços.
 
 **A administração**
 - 👑 **Três papéis**: **dono** (exclui o grupo, decide quem administra, passa o grupo adiante),

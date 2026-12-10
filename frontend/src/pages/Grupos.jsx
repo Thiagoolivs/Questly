@@ -1,10 +1,19 @@
 import { useState, useEffect, useRef } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../store.jsx'
 import { api } from '../api.js'
 import { pendingInvite, clearInvite, shareInvite } from '../utils/invite.js'
-import { Card, Button, Input, Icon, SegmentedControl, ListRow } from '../design-system/components/index.js'
+import { Card, Button, Input, Icon, IconButton, SegmentedControl, ListRow } from '../design-system/components/index.js'
 import VoltarPara from '../components/VoltarPara.jsx'
+
+// O tipo decide o que o espaço é (GROUP_RULES no backend): dupla tem atividade
+// em dupla e os dois administram; grupo tem placar entre todos; "só eu" não
+// aceita convite.
+const TIPOS = [
+  { valor: 'couple', icone: 'heart-handshake', titulo: 'Dupla', texto: 'Duas pessoas, com atividade em dupla. As duas administram.', exemplo: 'Ex: Eu e a Ana', botao: 'Criar dupla' },
+  { valor: 'group', icone: 'users', titulo: 'Grupo', texto: 'Até 50 pessoas, com placar entre todo mundo.', exemplo: 'Ex: Corrida de domingo', botao: 'Criar grupo' },
+  { valor: 'individual', icone: 'user', titulo: 'Só eu', texto: 'Um espaço só seu, sem convite nem placar.', exemplo: 'Ex: Meu desafio', botao: 'Criar meu espaço' },
+]
 
 export default function Grupos() {
   const { user, groups, groupId, refreshGroups, selectGroup, logout } = useApp()
@@ -18,7 +27,11 @@ export default function Grupos() {
     if (avulsa) navigate('/grupo')
   }
   const invite = pendingInvite()
-  const [tab, setTab] = useState(invite ? 'join' : 'create') // create | join
+  // ?acao=criar|entrar: os atalhos da aba Grupo já abrem no formulário certo.
+  const [params] = useSearchParams()
+  const acao = params.get('acao')
+  const [tab, setTab] = useState(invite || acao === 'entrar' ? 'join' : 'create') // create | join
+  const formulario = useRef(null)
   const [name, setName] = useState('')
   const [groupType, setGroupType] = useState('group') // 'individual' | 'couple' | 'group'
   const [code, setCode] = useState(invite || '')
@@ -53,6 +66,16 @@ export default function Grupos() {
     }
   }, [invite]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Vindo de um atalho, a tela desce até o formulário e já põe o cursor nele —
+  // com vários grupos na lista, ele ficava lá embaixo.
+  useEffect(() => {
+    if (!acao || !formulario.current) return
+    formulario.current.scrollIntoView({ block: 'start', behavior: 'instant' })
+    formulario.current.querySelector('input')?.focus({ preventScroll: true })
+  }, [acao])
+
+  const tipo = TIPOS.find((t) => t.valor === groupType) || TIPOS[1]
+
   async function share(g) {
     const r = await shareInvite(g.invite_code, g.name)
     if (r === 'copied' || r === 'shared') {
@@ -74,7 +97,7 @@ export default function Grupos() {
           Seus grupos
         </h1>
         <p style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)', color: 'var(--text-secondary)', marginTop: 'var(--space-2)' }}>
-          Olá, {user?.name || 'você'}! Crie um grupo ou entre com um convite.
+          Olá, {user?.name?.split(' ')[0] || 'você'}! Crie um grupo ou uma dupla, ou entre com um convite.
         </p>
       </div>
 
@@ -115,24 +138,25 @@ export default function Grupos() {
                 }
                 trailing={
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                    {/* Convidar vira só o ícone: com dois botões de texto o
+                        nome do grupo ficava espremido em três linhas. */}
                     {g.invite_code && g.rules?.invite && g.invites_open !== false ? (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        iconLeft={shared === g.id ? 'check' : 'share'}
+                      <IconButton
+                        icon={shared === g.id ? 'check' : 'share'}
+                        label={shared === g.id ? 'Convite copiado' : `Convidar para ${g.name}`}
+                        size={36}
                         onClick={() => share(g)}
                         disabled={shared === g.id}
-                      >
-                        {shared === g.id ? 'Copiado' : 'Convidar'}
-                      </Button>
+                      />
                     ) : null}
                     {g.id === groupId && avulsa ? (
                       <Button variant="secondary" size="sm" onClick={() => navigate('/grupo')}>
                         Atual
                       </Button>
                     ) : (
+                      // "Abrir", e não "Entrar": entrar é o que se faz com código.
                       <Button variant="accent" size="sm" onClick={() => abrir(g.id)}>
-                        Entrar
+                        Abrir
                       </Button>
                     )}
                   </div>
@@ -143,64 +167,57 @@ export default function Grupos() {
         </div>
       )}
 
+      <div ref={formulario} style={{ scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + var(--space-6))' }}>
       <Card>
-        <SegmentedControl 
-          options={[{label: 'Criar grupo', value: 'create'}, {label: 'Entrar com código', value: 'join'}]}
+        <SegmentedControl
+          options={[{ label: 'Criar novo', value: 'create' }, { label: 'Entrar com código', value: 'join' }]}
           value={tab}
           onChange={setTab}
           style={{ marginBottom: 'var(--space-6)' }}
         />
 
         {tab === 'create' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-            <div>
-              <div style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-caption)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>Tipo de perfil</div>
-              <select 
-                value={groupType} 
-                onChange={(e) => setGroupType(e.target.value)}
-                style={{ 
-                  width: '100%', padding: '14px 16px', borderRadius: 'var(--radius-md)', 
-                  border: '1px solid var(--line-hairline)', background: 'var(--surface-input)', 
-                  color: 'var(--text-primary)', fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)' 
-                }}
-              >
-                <option value="individual">Apenas eu (Individual)</option>
-                <option value="couple">Casal (Atividades em dupla)</option>
-                <option value="group">Grupo de amigos / accountability</option>
-              </select>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+            <div role="radiogroup" aria-label="Tipo" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              {TIPOS.map((t) => (
+                <OpcaoTipo key={t.valor} tipo={t} marcado={groupType === t.valor} onEscolher={() => setGroupType(t.valor)} />
+              ))}
             </div>
-            <Input 
-              label="Nome do grupo/perfil" 
-              value={name} 
-              onChange={(e) => setName(e.target.value)} 
-              placeholder="Ex: Família" 
+            <Input
+              label="Nome"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && name.trim() && create()}
+              placeholder={tipo.exemplo}
+              maxLength={60}
             />
-            <div style={{ marginTop: 'var(--space-4)' }}>
-              <Button variant="primary" fullWidth disabled={busy || !name.trim()} onClick={create}>
-                {busy ? 'Criando…' : 'Criar grupo'}
-              </Button>
-            </div>
+            <Button variant="primary" fullWidth disabled={busy || !name.trim()} onClick={create}>
+              {busy ? 'Criando…' : tipo.botao}
+            </Button>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-            <Input 
-              label="Código de convite" 
-              value={code} 
-              onChange={(e) => setCode(e.target.value.toUpperCase())} 
-              placeholder="Ex: 25NGVV" 
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+            <Input
+              label="Código de convite"
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              onKeyDown={(e) => e.key === 'Enter' && code.trim() && join()}
+              placeholder="Ex: 25NGVV"
               maxLength={12}
               style={{ textTransform: 'uppercase', letterSpacing: '2px' }}
             />
-            <div style={{ marginTop: 'var(--space-4)' }}>
-              <Button variant="primary" fullWidth disabled={busy || !code.trim()} onClick={() => join()}>
-                {busy ? 'Entrando…' : 'Entrar no grupo'}
-              </Button>
-            </div>
+            <p style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-tertiary)' }}>
+              Quem administra o grupo acha o código na aba Grupo, no cartão de convite.
+            </p>
+            <Button variant="primary" fullWidth disabled={busy || !code.trim()} onClick={() => join()}>
+              {busy ? 'Entrando…' : 'Entrar no grupo'}
+            </Button>
           </div>
         )}
 
-        {err && <div style={{ color: 'var(--danger)', marginTop: 'var(--space-4)', textAlign: 'center', fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-caption)' }}>{err}</div>}
+        {err && <div role="alert" style={{ color: 'var(--danger)', marginTop: 'var(--space-4)', textAlign: 'center', fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-caption)' }}>{err}</div>}
       </Card>
+      </div>
 
       <div style={{ textAlign: 'center', marginTop: 'var(--space-8)', paddingBottom: 'var(--space-8)' }}>
         <button 
@@ -211,5 +228,55 @@ export default function Grupos() {
         </button>
       </div>
     </div>
+  )
+}
+
+/** Uma opção de tipo (dupla, grupo, só eu): botão de rádio do tamanho do dedo. */
+function OpcaoTipo({ tipo, marcado, onEscolher }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={marcado}
+      onClick={onEscolher}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-5)',
+        width: '100%',
+        padding: 'var(--space-5)',
+        borderRadius: 'var(--radius-md)',
+        border: `1px solid ${marcado ? 'var(--blue-glow)' : 'var(--line-hairline)'}`,
+        background: marcado ? 'var(--surface-accent-soft)' : 'var(--surface-input)',
+        color: 'var(--text-primary)',
+        textAlign: 'left',
+        cursor: 'pointer',
+        WebkitTapHighlightColor: 'transparent',
+      }}
+    >
+      <span
+        style={{
+          width: 36,
+          height: 36,
+          flex: 'none',
+          borderRadius: 'var(--radius-pill)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: marcado ? 'var(--blue-glow)' : 'var(--surface-pill)',
+        }}
+      >
+        <Icon name={tipo.icone} size={18} color="var(--text-primary)" />
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)', fontWeight: 'var(--fw-semibold)' }}>
+          {tipo.titulo}
+        </span>
+        <span style={{ display: 'block', marginTop: 2, fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-secondary)' }}>
+          {tipo.texto}
+        </span>
+      </span>
+      <Icon name={marcado ? 'check-circle' : 'circle'} size={20} color={marcado ? 'var(--blue-glow)' : 'var(--text-tertiary)'} />
+    </button>
   )
 }

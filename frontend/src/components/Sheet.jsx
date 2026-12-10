@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 
 /**
  * Bottom sheet do Questly — a forma padrão de criar/editar coisa no app.
@@ -8,6 +9,10 @@ import { useEffect } from 'react'
  * registro e desafio usam este mesmo, em vez de cada tela repetir o overlay.
  */
 export default function Sheet({ title, onClose, children, footer }) {
+  // A folha vai direto para o <body> (portal). Dentro da página ela herdava o
+  // contexto de empilhamento de quem a desenhou: no iPhone a área rolável do
+  // app vira um contexto próprio, e a TabBar (fora dela) ficava por cima da
+  // folha — cobrindo justamente os botões do fim, como "Criar ou entrar".
   // Sheet aberto não deixa a página atrás rolar junto.
   useEffect(() => {
     const anterior = document.body.style.overflow
@@ -20,7 +25,7 @@ export default function Sheet({ title, onClose, children, footer }) {
     }
   }, [onClose])
 
-  return (
+  return createPortal(
     <div
       onClick={onClose}
       role="presentation"
@@ -80,6 +85,11 @@ export default function Sheet({ title, onClose, children, footer }) {
             overflowY: 'auto',
             WebkitOverflowScrolling: 'touch',
             padding: 'var(--space-6) var(--gutter-screen)',
+            // Sem rodapé, o último botão da folha é o fim da tela: precisa sair
+            // de cima da barrinha do iPhone.
+            paddingBottom: footer
+              ? 'var(--space-6)'
+              : 'calc(var(--space-6) + env(safe-area-inset-bottom, 0px))',
             display: 'flex',
             flexDirection: 'column',
             gap: 'var(--space-5)',
@@ -102,6 +112,7 @@ export default function Sheet({ title, onClose, children, footer }) {
           </div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
