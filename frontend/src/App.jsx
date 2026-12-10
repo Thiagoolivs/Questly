@@ -7,6 +7,7 @@ import Onboarding, { hasOnboarded, useTourTrigger } from './components/Onboardin
 import { ToastProvider } from './components/Toast.jsx'
 import { captureInviteFromUrl } from './utils/invite.js'
 import Auth from './pages/Auth.jsx'
+import { Capa } from './components/Marca.jsx'
 import Grupos from './pages/Grupos.jsx'
 import MeuDia from './pages/MeuDia.jsx'
 import Plano from './pages/Plano.jsx'
@@ -48,7 +49,8 @@ export default function App() {
 // Decide o que mostrar conforme a sessão: login → app.
 function Gate() {
   const { booting, token } = useApp()
-  if (booting) return <div className="screen center muted">Carregando…</div>
+  // A mesma capa do index.html: a abertura segue sem piscar até a sessão voltar.
+  if (booting) return <Capa />
   if (!token) return <Auth />
   return <Shell />
 }

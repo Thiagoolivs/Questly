@@ -1,15 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7c6cff"/>
-      <stop offset="1" stop-color="#a855f7"/>
-    </linearGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A25B4"/><stop offset=".55" stop-color="#4B45F4"/><stop offset="1" stop-color="#5B55F6"/></linearGradient>
+    <radialGradient id="l" cx=".5" cy="1.12" r=".75"><stop offset="0" stop-color="#CFCCFB" stop-opacity=".95"/><stop offset=".35" stop-color="#8C87F8" stop-opacity=".55"/><stop offset=".75" stop-color="#4B45F4" stop-opacity="0"/></radialGradient>
+    <clipPath id="c"><rect width="512" height="512" rx="115"/></clipPath>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- bandeira da "quest" (meta a alcançar) -->
-  <circle cx="180" cy="120" r="16" fill="#fff"/>
-  <rect x="170" y="128" width="20" height="270" rx="10" fill="#fff"/>
-  <path d="M190 150 H356 L318 200 L356 250 H190 Z" fill="#fff"/>
-  <!-- estrela de pontos -->
-  <path d="M328 300 l14 30 l33 4 l-24 23 l6 33 l-29 -16 l-29 16 l6 -33 l-24 -23 l33 -4 Z" fill="#ffd166"/>
+  <g clip-path="url(#c)"><rect width="512" height="512" fill="url(#g)"/><rect width="512" height="512" fill="url(#l)"/></g>
+  <g transform="translate(256 256) scale(1) translate(-253.8 -241.8)"><path d="M273.6 347.8 A122 122 0 1 1 359.8 261.6" fill="none" stroke="#fff" stroke-width="60" stroke-linecap="round"/><circle cx="348.1" cy="336.1" r="26" fill="#fff"/><circle cx="393.3" cy="381.3" r="20" fill="#fff" opacity="0.85"/><circle cx="427.3" cy="415.3" r="14" fill="#fff" opacity="0.7"/></g>
 </svg>

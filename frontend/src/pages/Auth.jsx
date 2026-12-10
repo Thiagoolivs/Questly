@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useApp } from '../store.jsx'
 import { api } from '../api.js'
 import { Button, Input, SegmentedControl, Card, Icon } from '../design-system/components/index.js'
+import { MarcaBrilho } from '../components/Marca.jsx'
 
 
 function readResetToken() {
@@ -110,20 +111,26 @@ export default function Auth() {
       className="screen"
       style={{
         display: 'flex',
-        alignItems: 'center',
+        // Centra na altura com margem automática no filho (e não align-items):
+        // se o teclado encolher a tela, o topo do formulário não fica cortado.
+        alignItems: 'flex-start',
         justifyContent: 'center',
+        minHeight: '100dvh',
         padding: 'var(--gutter-screen)',
         paddingTop: 'calc(env(safe-area-inset-top, 0px) + var(--space-9))',
         paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + var(--space-9))',
       }}
     >
-      <div style={{ width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 'var(--space-8)' }}>
-        <div style={{ textAlign: 'center' }}>
-          <h1 style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-title-1)', fontWeight: 'var(--fw-bold)', color: 'var(--text-primary)', marginBottom: 'var(--space-2)' }}>
+      {/* O cone de luz do design system, subindo da borda de baixo — o mesmo da capa. */}
+      <div className="auth-luz" aria-hidden="true" />
+      <div style={{ position: 'relative', width: '100%', maxWidth: 400, margin: 'auto 0', display: 'flex', flexDirection: 'column', gap: 'var(--space-8)' }}>
+        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <MarcaBrilho size={88} />
+          <h1 style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-display)', fontWeight: 'var(--fw-semibold)', letterSpacing: '-0.025em', lineHeight: 1, color: 'var(--text-primary)', margin: 'var(--space-6) 0 var(--space-3)' }}>
             Questly
           </h1>
-          <p style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)', color: 'var(--text-secondary)' }}>
-            Evolução em dupla (ou em grupo), com constância.
+          <p style={{ fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body)', color: 'var(--text-secondary)', textWrap: 'balance' }}>
+            Evolução em dupla (ou&nbsp;em&nbsp;grupo), com constância.
           </p>
         </div>
 

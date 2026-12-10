@@ -12,14 +12,34 @@
     />
     <meta name="theme-color" content="#000000" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Questly" />
     <meta name="description" content="Questly — Sua central pessoal de bem-estar, planejamento e evolução." />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <!-- Ícones gerados por scripts/brand-assets.mjs a partir de src/brand/. O
+         iOS ignora SVG na tela inicial: sem o PNG, ele punha uma foto da página. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Abertura do app instalado no iPhone (uma imagem por tamanho de tela). -->
+    <!--capa:iphone-->
+    <!-- Prévia do link (convites pelo WhatsApp etc.). O backend troca o
+         endereço da imagem pelo absoluto ao servir a página. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Questly" />
+    <meta property="og:title" content="Questly" />
+    <meta property="og:description" content="Desafios, hábitos e constância — sozinho, em casal ou em grupo." />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Questly — Constância que vira evolução" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!--capa:estilo-->
     <title>Questly</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- A capa aparece antes de o JavaScript carregar; o React a substitui. -->
+    <div id="root"><!--capa:markup--></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

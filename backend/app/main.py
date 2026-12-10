@@ -13,7 +13,7 @@ DEFAULT_TZ = "America/Sao_Paulo"
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -5087,18 +5087,55 @@ FRONTEND_DIST = (
     else Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 )
 
+_HOST_OK = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+
+def _public_base_url(request: Request) -> str:
+    """Endereço público do app (esquema + host), para links absolutos.
+
+    APP_BASE_URL manda, se existir. Senão, os cabeçalhos do proxy (o Railway
+    termina o HTTPS e repassa em HTTP; sem eles o link sairia http://). O que
+    não parece um host de verdade é descartado — o valor vai para dentro do HTML.
+    """
+    base = os.getenv("APP_BASE_URL")
+    if base:
+        return base.rstrip("/")
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
+    if proto not in ("http", "https"):
+        proto = request.url.scheme
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not _HOST_OK.match(host):
+        host = request.url.netloc
+    return f"{proto}://{host}"
+
+
+def index_com_previa(html: str, base: str) -> str:
+    """Troca a imagem da prévia de link pelo endereço absoluto.
+
+    WhatsApp e companhia só mostram a capa (og:image) com URL completa, e o
+    build não sabe em que domínio o app vai rodar.
+    """
+    return html.replace('content="/og.png"', f'content="{base}/og.png"')
+
+
 if FRONTEND_DIST.is_dir():
     _dist_root = FRONTEND_DIST.resolve()
 
     @app.get("/{full_path:path}")
-    def spa(full_path: str):
+    def spa(full_path: str, request: Request):
         # Rotas de API não resolvidas não devem cair no index.html.
         if full_path.startswith("api"):
             raise HTTPException(404, "Not Found")
         candidate = (_dist_root / full_path).resolve()
-        if full_path and candidate.is_file() and _dist_root in candidate.parents:
+        if full_path and full_path != "index.html" and candidate.is_file() and _dist_root in candidate.parents:
             return FileResponse(candidate)
-        return FileResponse(_dist_root / "index.html")
+        # Lida a cada vez (é pequena): um build novo vale sem reiniciar, e a
+        # página nunca fica em cache, já que é ela que aponta os assets com hash.
+        html = (_dist_root / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            index_com_previa(html, _public_base_url(request)),
+            headers={"Cache-Control": "no-cache"},
+        )
 
 else:
 
