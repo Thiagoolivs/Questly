@@ -28,6 +28,7 @@ import Conquistas from './pages/Conquistas.jsx'
 import Semana from './pages/Semana.jsx'
 import Config from './pages/Config.jsx'
 import ConfigGrupo from './pages/ConfigGrupo.jsx'
+import PessoasGrupo from './pages/PessoasGrupo.jsx'
 
 // Captura o código de convite da URL antes de qualquer render (uma vez só).
 captureInviteFromUrl()
@@ -136,6 +137,8 @@ function Shell() {
             <Route path="/semana" element={<Semana />} />
             <Route path="/config" element={<Config />} />
             <Route path="/grupo/config" element={<ConfigGrupo />} />
+            <Route path="/grupo/pessoas" element={<PessoasGrupo />} />
+            <Route path="/grupos" element={<Grupos />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

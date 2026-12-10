@@ -14,7 +14,7 @@ DEFAULT_TZ = "America/Sao_Paulo"
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from . import ai
@@ -505,13 +505,59 @@ def group_rules(group: Group) -> dict:
     return GROUP_RULES.get(getattr(group, "group_type", None) or "group", DEFAULT_GROUP_RULES)
 
 
+# --- papéis -----------------------------------------------------------------
+# Três papéis: o dono (um por grupo — exclui o grupo e decide quem administra),
+# quem administra o desafio (regras, pessoas, moderação) e quem participa.
+ROLES = ("owner", "admin", "member")
+ROLE_LABEL = {"owner": "Dono", "admin": "Admin", "member": "Membro"}
+
+
+def effective_role(group: Group, role: str | None) -> str:
+    """O papel que vale. Num casal os dois administram juntos: não existe "o
+    membro" de um casal, e trancar as regras na mão de quem criou o espaço
+    criaria uma hierarquia que ninguém ali pediu."""
+    role = role if role in ROLES else "member"
+    if role == "member" and (getattr(group, "group_type", None) or "group") == "couple":
+        return "admin"
+    return role
+
+
+def is_admin(membership: Membership) -> bool:
+    return effective_role(membership.group, membership.role) in ("owner", "admin")
+
+
+def require_admin(db: Session, user: User, gid: int, acao: str) -> Membership:
+    eu = get_membership(db, user, gid)
+    if not is_admin(eu):
+        raise HTTPException(403, f"Só quem administra o grupo pode {acao}.")
+    return eu
+
+
+def require_owner(db: Session, user: User, gid: int, acao: str) -> Membership:
+    eu = get_membership(db, user, gid)
+    if eu.role != "owner":
+        raise HTTPException(403, f"Só o dono do grupo pode {acao}.")
+    return eu
+
+
+def can_manage_item(eu: Membership, created_by: int | None) -> bool:
+    """Meta, tarefa e afins: quem criou encerra o seu; quem administra, qualquer um."""
+    return created_by == eu.id or is_admin(eu)
+
+
 def group_summary(group: Group, role: str, member_count: int) -> dict:
     rules = group_rules(group)
+    papel = effective_role(group, role)
     return {
         "id": group.id,
         "name": group.name,
         "invite_code": group.invite_code,
-        "role": role,
+        "role": papel,
+        "role_label": ROLE_LABEL[papel],
+        "is_owner": papel == "owner",
+        "is_admin": papel in ("owner", "admin"),
+        # Nulo nos grupos antigos: conta como aberto.
+        "invites_open": getattr(group, "invites_open", None) is not False,
         "member_count": member_count,
         "group_type": getattr(group, "group_type", None) or "group",
         # A interface se adapta por aqui em vez de repetir a regra por tela.
@@ -553,7 +599,7 @@ def member_payload(settings: Settings, membership: Membership, joint_points: dic
         "photo": u.photo,
         "objetivo": u.objetivo,
         "peso": u.peso,
-        "role": membership.role,
+        "role": effective_role(membership.group, membership.role),
         "stats": stats,
         "today": today_cd,
     }
@@ -790,6 +836,20 @@ def _clean_custom_challenges(raw: dict) -> dict:
     return out
 
 
+MAX_BLOCKED = 300
+
+
+def _clean_blocked(raw) -> list[str]:
+    """Textos tirados do sorteio: limpos, sem repetição e com limite."""
+    out: list[str] = []
+    for t in raw if isinstance(raw, list) else []:
+        if isinstance(t, str):
+            t = " ".join(t.split())[:160]
+            if t and t not in out:
+                out.append(t)
+    return out[:MAX_BLOCKED]
+
+
 def challenge_window(s: Settings) -> tuple[datetime, datetime]:
     """Início e fim do desafio do grupo, com hora.
 
@@ -849,6 +909,7 @@ def settings_public(s: Settings) -> dict:
         "surprise_frequency": s.surprise_frequency,
         "custom_challenges": getattr(s, "custom_challenges", None) or {},
         "disabled_areas": getattr(s, "disabled_areas", None) or [],
+        "blocked_challenges": scoring.blocked_challenges(s),
         "areas": CATEGORY_ORDER,
         "active_areas": scoring.active_categories(s),
         "difficulties": [{"key": d, "label": DIFFICULTY_LABEL[d], "points": DIFFICULTY_POINTS[d]} for d in DIFFICULTIES],
@@ -1105,10 +1166,16 @@ def join_group(payload: GroupJoin, user: User = Depends(get_current_user), db: S
         atuais = db.query(Membership).filter(Membership.group_id == group.id).count()
         if not rules["invite"]:
             raise HTTPException(400, "Este é um espaço individual e não aceita outras pessoas.")
+        if getattr(group, "invites_open", None) is False:
+            raise HTTPException(403, "Este grupo não está aceitando gente nova agora. Fale com quem administra.")
         if atuais >= rules["max_members"]:
             raise HTTPException(400, f"Este espaço já está completo ({rules['max_members']} pessoas).")
         db.add(Membership(user_id=user.id, group_id=group.id, role="member"))
         db.commit()
+        # Quem já está no grupo fica sabendo — inclusive para perceber logo
+        # quando o código foi parar com quem não devia.
+        notify_group_others(db, group.id, user.id, group.name,
+                            f"{_primeiro_nome(user)} entrou no grupo.", "/grupo")
     count = db.query(Membership).filter(Membership.group_id == group.id).count()
     role = existing.role if existing else "member"
     return group_summary(group, role, count)
@@ -1122,6 +1189,406 @@ def get_membership_or_none(db: Session, user: User, group_id: int) -> Membership
     )
 
 
+# --- administração do grupo ------------------------------------------------
+def _avisar(db: Session, user_id: int, titulo: str, corpo: str, url: str = "/grupo") -> None:
+    """Push para uma pessoa só (best-effort: sem push configurado, nada acontece)."""
+    if pushmod.push_enabled():
+        pushmod.send_to_user(db, user_id, titulo, corpo, url)
+
+
+def _primeiro_nome(u: User | None) -> str:
+    return ((u.name if u else "") or "Alguém").split(" ")[0]
+
+
+def _dono_do_grupo(db: Session, gid: int, fora: int | None = None) -> Membership | None:
+    """Quem é dono (ou, num grupo antigo sem dono, quem está há mais tempo)."""
+    membros = [x for x in group_members(db, gid) if x.id != fora]
+    return next((x for x in membros if x.role == "owner"), membros[0] if membros else None)
+
+
+def _herdeiro(db: Session, gid: int, saindo: Membership, escolhido: int | None) -> Membership | None:
+    """Quem fica com o grupo quando o dono sai.
+
+    A escolha é de quem sai; sem escolha, quem já administra herda antes de
+    quem só participa, e entre iguais quem está há mais tempo — é quem tem mais
+    chance de saber o que o grupo combinou.
+    """
+    outros = [x for x in group_members(db, gid) if x.id != saindo.id]
+    if not outros:
+        return None
+    if escolhido is not None:
+        alvo = next((x for x in outros if x.id == escolhido), None)
+        if alvo is None:
+            raise HTTPException(404, "Essa pessoa não está no grupo.")
+        return alvo
+    admins = [x for x in outros if x.role == "admin"]
+    return (admins or outros)[0]
+
+
+def _remove_membership(db: Session, saindo: Membership, herdeiro: Membership) -> None:
+    """Tira uma pessoa do grupo, com o que é dela ali.
+
+    O que é do grupo mas foi criado por ela (meta, tarefa, atividade em dupla,
+    o post da retrospectiva) continua — só passa para o `herdeiro`. O que é
+    dela (dias do desafio, placar, mensagens, publicações, refeições,
+    reações) sai junto. Os registros de atividade e a agenda são pessoais:
+    ficam com ela, sem grupo, e o XP não muda.
+
+    A ordem importa: o Postgres confere a chave estrangeira a cada comando, então
+    os filhos saem antes da linha do membership.
+    """
+    mid, gid, uid = saindo.id, saindo.group_id, saindo.user_id
+    novo = herdeiro.id
+
+    for modelo in (Goal, ScheduledTask, JointActivity, m.GroupTarget):
+        db.query(modelo).filter(modelo.created_by == mid).update(
+            {modelo.created_by: novo}, synchronize_session=False)
+    db.query(Activity).filter(Activity.membership_id == mid, Activity.system.is_(True)).update(
+        {Activity.membership_id: novo}, synchronize_session=False)
+
+    proprias = db.query(Activity).filter(Activity.membership_id == mid)
+    _purge_activity_children(db, proprias)
+    proprias.delete(synchronize_session=False)
+    for modelo, coluna in (
+        (ActivityReaction, ActivityReaction.membership_id),
+        (m.ActivityComment, m.ActivityComment.membership_id),
+        (Message, Message.membership_id),
+        (GoalCheckin, GoalCheckin.membership_id),
+        (TaskCompletion, TaskCompletion.membership_id),
+        (Meal, Meal.membership_id),
+        (m.CompetitiveScore, m.CompetitiveScore.membership_id),
+        (DayEntry, DayEntry.membership_id),
+    ):
+        db.query(modelo).filter(coluna == mid).delete(synchronize_session=False)
+    db.query(m.Nudge).filter(
+        or_(m.Nudge.from_membership_id == mid, m.Nudge.to_membership_id == mid)
+    ).delete(synchronize_session=False)
+
+    db.query(m.ActivityRecord).filter(
+        m.ActivityRecord.user_id == uid, m.ActivityRecord.group_id == gid
+    ).update({m.ActivityRecord.group_id: None}, synchronize_session=False)
+    db.query(m.CalendarActivity).filter(
+        m.CalendarActivity.user_id == uid, m.CalendarActivity.group_id == gid
+    ).update({m.CalendarActivity.group_id: None, m.CalendarActivity.visibility: "private"},
+             synchronize_session=False)
+
+    db.query(Membership).filter(Membership.id == mid).delete(synchronize_session=False)
+
+
+def _delete_group(db: Session, gid: int) -> None:
+    """Exclui o grupo inteiro. Registros de atividade e agenda continuam com
+    cada pessoa (sem grupo); o resto do que existia só ali vai embora."""
+    membros = [x.id for x in db.query(Membership.id).filter(Membership.group_id == gid)]
+
+    feed = db.query(Activity).filter(Activity.group_id == gid)
+    _purge_activity_children(db, feed)
+    feed.delete(synchronize_session=False)
+    db.query(ActivityReaction).filter(ActivityReaction.membership_id.in_(membros)).delete(synchronize_session=False)
+    db.query(m.ActivityComment).filter(m.ActivityComment.membership_id.in_(membros)).delete(synchronize_session=False)
+
+    metas = [x.id for x in db.query(Goal.id).filter(Goal.group_id == gid)]
+    db.query(GoalCheckin).filter(
+        or_(GoalCheckin.goal_id.in_(metas), GoalCheckin.membership_id.in_(membros))
+    ).delete(synchronize_session=False)
+    tarefas = [x.id for x in db.query(ScheduledTask.id).filter(ScheduledTask.group_id == gid)]
+    db.query(TaskCompletion).filter(
+        or_(TaskCompletion.task_id.in_(tarefas), TaskCompletion.membership_id.in_(membros))
+    ).delete(synchronize_session=False)
+
+    for modelo in (Goal, ScheduledTask, JointActivity, Meal, Message, m.Nudge, m.GroupTarget):
+        db.query(modelo).filter(modelo.group_id == gid).delete(synchronize_session=False)
+    db.query(m.CompetitiveScore).filter(m.CompetitiveScore.membership_id.in_(membros)).delete(synchronize_session=False)
+    db.query(DayEntry).filter(DayEntry.membership_id.in_(membros)).delete(synchronize_session=False)
+
+    db.query(m.ActivityRecord).filter(m.ActivityRecord.group_id == gid).update(
+        {m.ActivityRecord.group_id: None}, synchronize_session=False)
+    db.query(m.CalendarActivity).filter(m.CalendarActivity.group_id == gid).update(
+        {m.CalendarActivity.group_id: None, m.CalendarActivity.visibility: "private"},
+        synchronize_session=False)
+
+    db.query(Membership).filter(Membership.group_id == gid).delete(synchronize_session=False)
+    db.query(Settings).filter(Settings.group_id == gid).delete(synchronize_session=False)
+    db.query(Group).filter(Group.id == gid).delete(synchronize_session=False)
+
+
+def _pode_remover(eu: Membership, alvo: Membership) -> bool:
+    if alvo.id == eu.id or alvo.role == "owner":
+        return False
+    if eu.role == "owner":
+        return True
+    # Quem administra tira quem participa; tirar outro admin é decisão do dono.
+    return is_admin(eu) and effective_role(alvo.group, alvo.role) == "member"
+
+
+def _members_payload(db: Session, eu: Membership) -> dict:
+    gid = eu.group_id
+    grupo = eu.group
+    membros = group_members(db, gid)
+    sou_dono = eu.role == "owner"
+    casal = (getattr(grupo, "group_type", None) or "group") == "couple"
+    ordem = {"owner": 0, "admin": 1, "member": 2}
+    pessoas = []
+    for mb in membros:
+        papel = effective_role(grupo, mb.role)
+        pessoas.append({
+            "membership_id": mb.id,
+            "user_id": mb.user_id,
+            "name": mb.user.name if mb.user else "?",
+            "photo": mb.user.photo if mb.user else None,
+            "role": papel,
+            "role_label": ROLE_LABEL[papel],
+            "joined_at": mb.joined_at.isoformat() + "Z" if mb.joined_at else None,
+            "is_me": mb.id == eu.id,
+            "can_remove": _pode_remover(eu, mb),
+            "can_promote": sou_dono and not casal and mb.role == "member",
+            "can_demote": sou_dono and mb.role == "admin",
+            "can_transfer": sou_dono and mb.id != eu.id,
+        })
+    pessoas.sort(key=lambda p: (ordem[p["role"]], p["membership_id"]))
+    herdeiro = _herdeiro(db, gid, eu, None) if sou_dono else None
+    return {
+        "group": group_summary(grupo, eu.role, len(membros)),
+        "members": pessoas,
+        # Quem fica com o grupo se eu (dono) sair sem escolher: a tela de sair
+        # mostra o nome antes, em vez de a posse mudar de mão em silêncio.
+        "heir": {"membership_id": herdeiro.id, "name": herdeiro.user.name} if herdeiro else None,
+    }
+
+
+@app.get("/api/groups/{gid}/members")
+def list_members(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Quem está no grupo, com o papel de cada um e o que eu posso fazer a respeito."""
+    return _members_payload(db, get_membership(db, user, gid))
+
+
+@app.put("/api/groups/{gid}")
+def update_group(gid: int, payload: s.GroupUpdate, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """Renomear o grupo e abrir/fechar a entrada por convite."""
+    eu = require_admin(db, user, gid, "mudar o grupo")
+    grupo = eu.group
+    data = payload.model_dump(exclude_unset=True)
+    if data.get("name") is not None:
+        nome = " ".join(data["name"].split())
+        if not nome:
+            raise HTTPException(400, "Dê um nome ao grupo.")
+        grupo.name = nome
+    if data.get("invites_open") is not None:
+        grupo.invites_open = bool(data["invites_open"])
+    db.commit()
+    return group_summary(grupo, eu.role, len(group_members(db, gid)))
+
+
+@app.post("/api/groups/{gid}/invite-code")
+def regenerate_invite_code(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Código novo: o antigo para de funcionar na hora (vazou, caiu no grupo errado)."""
+    eu = require_admin(db, user, gid, "trocar o código de convite")
+    grupo = eu.group
+    if not group_rules(grupo)["invite"]:
+        raise HTTPException(400, "Este espaço é individual e não usa convite.")
+    code = generate_invite_code()
+    while db.query(Group).filter(Group.invite_code == code).first():
+        code = generate_invite_code()
+    grupo.invite_code = code
+    db.commit()
+    return group_summary(grupo, eu.role, len(group_members(db, gid)))
+
+
+@app.put("/api/groups/{gid}/members/{mid}/role")
+def set_member_role(gid: int, mid: int, payload: s.RoleUpdate, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """Dar ou tirar a administração do desafio de alguém (só o dono)."""
+    eu = require_owner(db, user, gid, "decidir quem administra")
+    alvo = get_group_member(db, gid, mid)
+    if alvo.id == eu.id:
+        raise HTTPException(400, "Você é o dono. Para passar o grupo adiante, use Transferir.")
+    if (getattr(eu.group, "group_type", None) or "group") == "couple":
+        raise HTTPException(400, "Num casal os dois já administram juntos.")
+    anterior = alvo.role
+    alvo.role = payload.role
+    db.commit()
+    if payload.role == "admin" and anterior != "admin":
+        _avisar(db, alvo.user_id, eu.group.name,
+                f"{_primeiro_nome(eu.user)} te deu a administração do desafio.")
+    return _members_payload(db, eu)
+
+
+@app.post("/api/groups/{gid}/transfer")
+def transfer_ownership(gid: int, payload: s.TransferOwnership, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    """Passa o grupo para outra pessoa. Quem era dono continua administrando."""
+    eu = require_owner(db, user, gid, "passar o grupo adiante")
+    alvo = get_group_member(db, gid, payload.membership_id)
+    if alvo.id == eu.id:
+        raise HTTPException(400, "O grupo já é seu.")
+    alvo.role = "owner"
+    eu.role = "admin"
+    db.commit()
+    _avisar(db, alvo.user_id, eu.group.name,
+            f"{_primeiro_nome(eu.user)} passou o grupo para você. Agora você é o dono.")
+    return _members_payload(db, eu)
+
+
+@app.delete("/api/groups/{gid}/members/{mid}")
+def remove_member(gid: int, mid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Tira alguém do grupo. O dono tira qualquer um; quem administra, quem participa."""
+    eu = require_admin(db, user, gid, "remover pessoas")
+    alvo = get_group_member(db, gid, mid)
+    if alvo.id == eu.id:
+        raise HTTPException(400, "Para sair, use Sair do grupo.")
+    if alvo.role == "owner":
+        raise HTTPException(403, "O dono não pode ser removido.")
+    if not _pode_remover(eu, alvo):
+        raise HTTPException(403, "Só o dono remove quem administra.")
+    uid, nome_grupo = alvo.user_id, eu.group.name
+    herdeiro = _dono_do_grupo(db, gid, fora=alvo.id) or eu
+    _remove_membership(db, alvo, herdeiro)
+    db.commit()
+    db.expire_all()
+    _avisar(db, uid, nome_grupo, "Você não faz mais parte deste grupo.", "/")
+    return _members_payload(db, eu)
+
+
+@app.post("/api/groups/{gid}/leave")
+def leave_group(gid: int, payload: s.LeaveGroup | None = None, user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    """Sair do grupo.
+
+    Dono que sai passa o grupo adiante (para quem escolheu, ou para quem já
+    administra). Quem sai por último leva o grupo junto: um grupo sem ninguém
+    é só lixo no banco.
+    """
+    eu = get_membership(db, user, gid)
+    outros = [x for x in group_members(db, gid) if x.id != eu.id]
+    if not outros:
+        _delete_group(db, gid)
+        db.commit()
+        return {"ok": True, "group_deleted": True, "new_owner": None}
+
+    novo_dono = None
+    if eu.role == "owner":
+        herdeiro = _herdeiro(db, gid, eu, payload.new_owner_id if payload else None)
+        herdeiro.role = "owner"
+        db.flush()
+        novo_dono = {"membership_id": herdeiro.id, "name": herdeiro.user.name, "user_id": herdeiro.user_id}
+    else:
+        herdeiro = _dono_do_grupo(db, gid, fora=eu.id)
+
+    nome, nome_grupo = _primeiro_nome(user), eu.group.name
+    _remove_membership(db, eu, herdeiro)
+    db.commit()
+    db.expire_all()
+    if novo_dono:
+        _avisar(db, novo_dono.pop("user_id"), nome_grupo,
+                f"{nome} saiu e passou o grupo para você. Agora você é o dono.")
+    return {"ok": True, "group_deleted": False, "new_owner": novo_dono}
+
+
+@app.delete("/api/groups/{gid}")
+def delete_group(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Exclui o grupo para todo mundo (só o dono)."""
+    eu = require_owner(db, user, gid, "excluir o grupo")
+    nome_grupo = eu.group.name
+    avisar = [x.user_id for x in group_members(db, gid) if x.user_id != user.id]
+    _delete_group(db, gid)
+    db.commit()
+    db.expire_all()
+    for uid in avisar:
+        _avisar(db, uid, "Questly", f"{_primeiro_nome(user)} excluiu o grupo {nome_grupo}.", "/")
+    return {"ok": True}
+
+
+# --- controle do desafio ---------------------------------------------------
+def _agora_no_grupo(st: Settings) -> datetime:
+    return datetime.now(_zone(getattr(st, "timezone", None))).replace(tzinfo=None, microsecond=0)
+
+
+def _aplicar_janela(st: Settings, inicio: datetime, fim: datetime) -> None:
+    st.challenge_start = inicio
+    st.challenge_end = fim
+    st.start_date = inicio.date()
+    st.duration_days = max(1, (fim.date() - inicio.date()).days + 1)
+
+
+@app.post("/api/groups/{gid}/challenge/end")
+def end_challenge(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Encerra o desafio agora. A partir daqui ninguém registra mais nele."""
+    eu = require_admin(db, user, gid, "encerrar o desafio")
+    st = get_group_settings(db, gid)
+    if challenge_status(st) != "active":
+        raise HTTPException(400, "O desafio não está em andamento.")
+    inicio, _ = challenge_window(st)
+    _aplicar_janela(st, inicio, max(_agora_no_grupo(st), inicio + timedelta(seconds=1)))
+    db.commit()
+    notify_group_others(db, gid, user.id, eu.group.name,
+                        f"{_primeiro_nome(user)} encerrou o desafio.", "/grupo")
+    return settings_public(st)
+
+
+@app.post("/api/groups/{gid}/challenge/restart")
+def restart_challenge(gid: int, payload: s.ChallengeRestart, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    """Começa um ciclo novo: a janela vai de agora (ou `start`) até o fim do
+    último dia. O que foi feito antes fica fora da conta do desafio novo."""
+    eu = require_admin(db, user, gid, "começar um novo desafio")
+    st = get_group_settings(db, gid)
+    agora = _agora_no_grupo(st).replace(second=0)
+    inicio = parse_datetime(payload.start, agora)
+    fim = datetime.combine(inicio.date() + timedelta(days=payload.days - 1), dtime.max)
+    if fim <= agora:
+        raise HTTPException(400, "Esse período já passou. Escolha um início mais recente.")
+    _aplicar_janela(st, inicio, fim)
+    db.commit()
+    quando = "começou" if inicio <= agora else f"começa {inicio.strftime('%d/%m às %H:%M')}"
+    notify_group_others(db, gid, user.id, eu.group.name,
+                        f"Desafio novo de {payload.days} dias {quando}. Bora!", "/desafio")
+    return settings_public(st)
+
+
+def _catalogo_payload(st: Settings, eu: Membership) -> dict:
+    ativas = scoring.active_categories(st)
+    return {
+        "areas": [
+            {
+                "area": cat,
+                "icon": CATEGORY_ICON[cat],
+                "active": cat in ativas,
+                "challenges": scoring.challenge_catalog(st, cat),
+            }
+            for cat in CATEGORY_ORDER
+        ],
+        "blocked_count": len(scoring.blocked_challenges(st)),
+        "can_manage": is_admin(eu),
+    }
+
+
+@app.get("/api/groups/{gid}/challenges/catalog")
+def challenge_catalog(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Tudo o que pode cair no sorteio, por área. Todo mundo vê; quem administra mexe."""
+    eu = get_membership(db, user, gid)
+    return _catalogo_payload(get_group_settings(db, gid), eu)
+
+
+@app.post("/api/groups/{gid}/challenges/block")
+def block_challenge(gid: int, payload: s.ChallengeBlock, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """Tira um desafio do sorteio (ou devolve). Vale para fixos, IA e do grupo."""
+    eu = require_admin(db, user, gid, "tirar desafios do sorteio")
+    st = get_group_settings(db, gid)
+    texto = " ".join(payload.text.split())[:160]
+    atuais = scoring.blocked_challenges(st)
+    if payload.blocked:
+        if texto not in atuais:
+            if len(atuais) >= MAX_BLOCKED:
+                raise HTTPException(400, f"Limite de {MAX_BLOCKED} desafios fora do sorteio.")
+            atuais = atuais + [texto]
+    else:
+        atuais = [t for t in atuais if t != texto]
+    st.blocked_challenges = atuais
+    db.commit()
+    return _catalogo_payload(st, eu)
+
+
 # --- rotas: grupo (config) -------------------------------------------------
 @app.get("/api/groups/{gid}/settings")
 def read_settings(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -1131,7 +1598,9 @@ def read_settings(gid: int, user: User = Depends(get_current_user), db: Session 
 
 @app.put("/api/groups/{gid}/settings")
 def update_settings(gid: int, payload: SettingsUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    # As regras valem para todo mundo; antes qualquer pessoa do grupo podia
+    # mudá-las — inclusive mover a janela do desafio no meio da disputa.
+    require_admin(db, user, gid, "mudar as regras do desafio")
     s = get_group_settings(db, gid)
     data = payload.model_dump(exclude_unset=True)
     if data.get("timezone"):
@@ -1146,6 +1615,8 @@ def update_settings(gid: int, payload: SettingsUpdate, user: User = Depends(get_
         if len(off) >= len(CATEGORY_ORDER):
             raise HTTPException(400, "Deixe pelo menos uma área ativa.")
         data["disabled_areas"] = off
+    if data.get("blocked_challenges") is not None:
+        data["blocked_challenges"] = _clean_blocked(data["blocked_challenges"])
 
     # A janela manda: quando vem, start_date e duration_days são recalculados a
     # partir dela, para o resto do app (day_number, metas) continuar coerente.
@@ -1223,10 +1694,8 @@ def regenerate_challenge_pool(db: Session, s: Settings, context: str | None = No
 
 @app.post("/api/groups/{gid}/challenges/generate")
 def generate_challenges(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Gera um novo lote de desafios por IA (só o dono do grupo)."""
-    m = get_membership(db, user, gid)
-    if m.role != "owner":
-        raise HTTPException(403, "Só o dono do grupo pode gerar novos desafios.")
+    """Gera um novo lote de desafios por IA (só quem administra)."""
+    require_admin(db, user, gid, "gerar novos desafios")
     if not ai.ai_enabled():
         raise HTTPException(503, "Geração por IA indisponível (configure GROQ_API_KEY ou OPENAI_API_KEY no servidor).")
     s = get_group_settings(db, gid)
@@ -1415,10 +1884,12 @@ def create_joint(gid: int, payload: JointActivityCreate, user: User = Depends(ge
 
 @app.delete("/api/groups/{gid}/joint/{aid}")
 def delete_joint(gid: int, aid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    eu = get_membership(db, user, gid)
     a = db.get(JointActivity, aid)
     if a is None or a.group_id != gid:
         raise HTTPException(404, "Atividade não encontrada.")
+    if not can_manage_item(eu, a.created_by):
+        raise HTTPException(403, "Só quem registrou ou quem administra pode apagar.")
     db.delete(a)
     db.commit()
     remove_activities_by_ref(db, gid, f"joint:{aid}")  # tira do feed também
@@ -1466,6 +1937,7 @@ def serialize_goal(db: Session, goal: Goal, members: list[Membership], me: Membe
         "ended": elapsed > goal.duration_days,
         "members": progress,
         "me": mine,
+        "can_end": can_manage_item(me, goal.created_by),
     }
 
 
@@ -1528,10 +2000,12 @@ def goal_checkin(gid: int, goal_id: int, req: GoalCheckinRequest, user: User = D
 
 @app.delete("/api/groups/{gid}/goals/{goal_id}")
 def end_goal(gid: int, goal_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    eu = get_membership(db, user, gid)
     goal = db.get(Goal, goal_id)
     if goal is None or goal.group_id != gid:
         raise HTTPException(404, "Meta não encontrada.")
+    if not can_manage_item(eu, goal.created_by):
+        raise HTTPException(403, "Só quem criou a meta ou quem administra pode encerrá-la.")
     goal.active = False
     db.commit()
     return {"ok": True}
@@ -1562,6 +2036,7 @@ def serialize_task(db: Session, task: ScheduledTask, members: list[Membership], 
         "checked_today": me.id in done_by,
         "image": my_image,
         "members_done": [{"name": m.user.name, "done": m.id in done_by} for m in members],
+        "can_delete": can_manage_item(me, task.created_by),
     }
 
 
@@ -1653,10 +2128,12 @@ def complete_task(gid: int, task_id: int, req: TaskCompleteRequest, user: User =
 
 @app.delete("/api/groups/{gid}/tasks/{task_id}")
 def delete_task(gid: int, task_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    eu = get_membership(db, user, gid)
     task = db.get(ScheduledTask, task_id)
     if task is None or task.group_id != gid:
         raise HTTPException(404, "Tarefa não encontrada.")
+    if not can_manage_item(eu, task.created_by):
+        raise HTTPException(403, "Só quem criou a tarefa ou quem administra pode apagá-la.")
     task.active = False
     # Some da UI: tira as conclusões (some do Mural) e os eventos do feed.
     db.query(TaskCompletion).filter(TaskCompletion.task_id == task_id).delete()
@@ -1969,12 +2446,12 @@ def create_message(gid: int, payload: MessageCreate, user: User = Depends(get_cu
 @app.delete("/api/groups/{gid}/messages/{mid}")
 def delete_message(gid: int, mid: int, user: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    """Apaga uma mensagem sua do chat do grupo."""
+    """Apaga uma mensagem do chat: a sua, ou qualquer uma para quem administra."""
     membership = get_membership(db, user, gid)
     msg = db.get(Message, mid)
     if msg is None or msg.group_id != gid:
         raise HTTPException(404, "Mensagem não encontrada.")
-    if msg.membership_id != membership.id:
+    if msg.membership_id != membership.id and not is_admin(membership):
         raise HTTPException(403, "Só dá para apagar a própria mensagem.")
     db.delete(msg)
     db.commit()
@@ -2076,19 +2553,23 @@ def delete_activity_record(gid: int, rid: int, user: User = Depends(get_current_
     """
     membership = get_membership(db, user, gid)
     registro = db.get(m.ActivityRecord, rid)
-    if registro is None or registro.group_id != gid:
+    # Sem grupo = o espaço onde foi registrado deixou de existir para a pessoa
+    # (ela saiu, ou ele foi excluído). O registro continua dela e apagável.
+    if registro is None or registro.group_id not in (gid, None):
         raise HTTPException(404, "Registro não encontrado.")
     if registro.user_id != user.id:
         raise HTTPException(403, "Só dá para apagar o próprio registro.")
 
     d = registro.date
+    no_feed = registro.group_id == gid
     db.delete(registro)
     db.flush()
     recompute_user_progress(db, user.id)
     sync_competitive_score(db, user.id, membership, d)
     db.commit()
 
-    remove_activities_by_ref(db, gid, f"record:{rid}")  # sai do feed junto
+    if no_feed:
+        remove_activities_by_ref(db, gid, f"record:{rid}")  # sai do feed junto
     return {"ok": True, **_constancia_publica(db, user, d)}
 
 
@@ -2557,7 +3038,7 @@ def _soma_do_grupo(db: Session, gid: int, metric: str, inicio: date, fim: date,
     return round(total, 1), por_pessoa
 
 
-def serialize_target(db: Session, alvo: m.GroupTarget, hoje: date) -> dict:
+def serialize_target(db: Session, alvo: m.GroupTarget, hoje: date, eu: Membership | None = None) -> dict:
     total, por_pessoa = _soma_do_grupo(db, alvo.group_id, alvo.metric,
                                        alvo.start_date, alvo.end_date, hoje)
     restam = (alvo.end_date - hoje).days
@@ -2576,18 +3057,19 @@ def serialize_target(db: Session, alvo: m.GroupTarget, hoje: date) -> dict:
         "days_left": max(0, restam),
         "ended": restam < 0,
         "members": por_pessoa,
+        "can_end": eu is None or can_manage_item(eu, alvo.created_by),
     }
 
 
 @app.get("/api/groups/{gid}/targets")
 def list_targets(gid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    eu = get_membership(db, user, gid)
     hoje = today_of(get_group_settings(db, gid))
     alvos = db.query(m.GroupTarget).filter(
         m.GroupTarget.group_id == gid, m.GroupTarget.active.is_(True)
     ).order_by(m.GroupTarget.id).all()
     return {
-        "targets": [serialize_target(db, a, hoje) for a in alvos],
+        "targets": [serialize_target(db, a, hoje, eu) for a in alvos],
         "metrics": [{"value": k, "label": v} for k, v in METRIC_LABEL.items()],
     }
 
@@ -2612,16 +3094,18 @@ def create_target(gid: int, payload: s.GroupTargetCreate, user: User = Depends(g
     db.refresh(alvo)
     notify_group_others(db, gid, eu.user_id, eu.group.name,
                         f"{eu.user.name.split(' ')[0]} criou a meta do grupo: {alvo.title}", "/grupo")
-    return serialize_target(db, alvo, hoje)
+    return serialize_target(db, alvo, hoje, eu)
 
 
 @app.delete("/api/groups/{gid}/targets/{tid}")
 def end_target(gid: int, tid: int, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
-    get_membership(db, user, gid)
+    eu = get_membership(db, user, gid)
     alvo = db.get(m.GroupTarget, tid)
     if alvo is None or alvo.group_id != gid:
         raise HTTPException(404, "Meta não encontrada.")
+    if not can_manage_item(eu, alvo.created_by):
+        raise HTTPException(403, "Só quem criou a meta ou quem administra pode encerrá-la.")
     alvo.active = False
     db.commit()
     return {"ok": True}
@@ -2733,12 +3217,15 @@ def delete_activity(gid: int, aid: int, user: User = Depends(get_current_user),
     O feed é público para o grupo e boa parte dele é foto: sem apagar, um envio
     errado fica exposto para sempre. Remove só a publicação — o que ela contava
     (treino, tarefa, desafio) continua onde foi registrado, e é lá que se desfaz.
+
+    Quem administra modera: apaga a publicação de qualquer pessoa e o post
+    escrito pelo próprio app.
     """
     membership = get_membership(db, user, gid)
     item = db.get(Activity, aid)
     if item is None or item.group_id != gid:
         raise HTTPException(404, "Item do feed não encontrado.")
-    if item.membership_id != membership.id:
+    if item.membership_id != membership.id and not is_admin(membership):
         raise HTTPException(403, "Só dá para apagar a própria publicação.")
 
     q = db.query(Activity).filter(Activity.id == aid)
@@ -4482,14 +4969,15 @@ def add_comment(gid: int, aid: int, payload: s.CommentCreate,
 @app.delete("/api/groups/{gid}/activities/{aid}/comments/{cid}")
 def delete_comment(gid: int, aid: int, cid: int,
                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Só o autor apaga o próprio comentário."""
+    """O autor apaga o próprio comentário; quem administra, qualquer um."""
     membership = get_membership(db, user, gid)
+    _activity_do_grupo(db, gid, aid)
     comentario = db.query(m.ActivityComment).filter(
         m.ActivityComment.id == cid, m.ActivityComment.activity_id == aid
     ).first()
     if not comentario:
         raise HTTPException(404, "Comentário não encontrado.")
-    if comentario.membership_id != membership.id:
+    if comentario.membership_id != membership.id and not is_admin(membership):
         raise HTTPException(403, "Só dá para apagar o próprio comentário.")
 
     db.delete(comentario)

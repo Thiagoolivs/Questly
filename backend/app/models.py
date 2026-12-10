@@ -69,6 +69,10 @@ class Group(Base):
     name: Mapped[str] = mapped_column(String(80))
     invite_code: Mapped[str] = mapped_column(String(12), unique=True, index=True)
     group_type: Mapped[str] = mapped_column(String(16), default="group")  # 'individual' | 'couple' | 'group'
+    # Quem administra pode fechar a porta: o código vazou, o grupo já está
+    # completo, ou o desafio começou e não faz sentido entrar no meio. Nulo
+    # nos grupos antigos conta como aberto.
+    invites_open: Mapped[Optional[bool]] = mapped_column(Boolean, default=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     memberships: Mapped[list["Membership"]] = relationship(
@@ -88,7 +92,9 @@ class Membership(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
-    role: Mapped[str] = mapped_column(String(16), default="member")  # owner|member
+    # owner = dono (um por grupo: exclui o grupo e decide quem administra);
+    # admin = administra o desafio (regras, pessoas, moderação); member.
+    role: Mapped[str] = mapped_column(String(16), default="member")  # owner|admin|member
     # Postar o fecho do dia no feed sozinho. Desligado por padrão: publicar no
     # espaço dos outros sem pedir é o caminho mais curto para o feed virar ruído
     # que ninguém lê. É por membership porque quem está em três grupos
@@ -163,6 +169,10 @@ class Settings(Base):
     custom_challenges: Mapped[dict] = mapped_column(JSON, default=dict)
     # Áreas desligadas pelo grupo (lista de nomes de categoria).
     disabled_areas: Mapped[list] = mapped_column(JSON, default=list)
+    # Desafios tirados do sorteio por quem administra (textos exatos). Vale
+    # para os fixos do app, os da IA e os escritos pelo grupo: "esse não serve
+    # para a gente" não deveria exigir desligar a área inteira.
+    blocked_challenges: Mapped[list] = mapped_column(JSON, default=list)
 
     group: Mapped["Group"] = relationship(back_populates="settings")
 

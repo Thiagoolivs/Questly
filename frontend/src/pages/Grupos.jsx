@@ -1,11 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useApp } from '../store.jsx'
 import { api } from '../api.js'
 import { pendingInvite, clearInvite, shareInvite } from '../utils/invite.js'
 import { Card, Button, Input, Icon, SegmentedControl, ListRow } from '../design-system/components/index.js'
+import VoltarPara from '../components/VoltarPara.jsx'
 
 export default function Grupos() {
-  const { user, groups, refreshGroups, selectGroup, logout } = useApp()
+  const { user, groups, groupId, refreshGroups, selectGroup, logout } = useApp()
+  const navigate = useNavigate()
+  // Aberta por /grupos (vinda da troca de grupo) ela tem para onde voltar;
+  // aberta pela aba Grupo sem grupo nenhum, ela É a aba.
+  const avulsa = useLocation().pathname === '/grupos'
+
+  const abrir = (id) => {
+    selectGroup(id)
+    if (avulsa) navigate('/grupo')
+  }
   const invite = pendingInvite()
   const [tab, setTab] = useState(invite ? 'join' : 'create') // create | join
   const [name, setName] = useState('')
@@ -24,7 +35,7 @@ export default function Grupos() {
       const g = await fn()
       await refreshGroups()
       clearInvite()
-      selectGroup(g.id)
+      abrir(g.id)
     } catch (e) {
       setErr(e.message)
     } finally {
@@ -52,7 +63,12 @@ export default function Grupos() {
 
   return (
     <div className="screen" style={{ paddingTop: 'var(--space-8)', paddingLeft: 'var(--gutter-screen)', paddingRight: 'var(--gutter-screen)', display: 'flex', flexDirection: 'column', minHeight: '100vh', justifyContent: 'center' }}>
-      
+      {avulsa && groupId ? (
+        <div style={{ alignSelf: 'flex-start', marginBottom: 'var(--space-6)' }}>
+          <VoltarPara para="/grupo" />
+        </div>
+      ) : null}
+
       <div style={{ textAlign: 'center', marginBottom: 'var(--space-8)' }}>
         <h1 style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-title-1)', fontWeight: 'var(--fw-bold)', color: 'var(--text-primary)' }}>
           Seus grupos
@@ -78,7 +94,7 @@ export default function Grupos() {
               <ListRow
                 key={g.id}
                 title={g.name}
-                subtitle={`${g.member_count} ${g.member_count === 1 ? 'participante' : 'participantes'} · ${g.role === 'owner' ? 'dono' : 'membro'}`}
+                subtitle={`${g.member_count} ${g.member_count === 1 ? 'participante' : 'participantes'} · ${(g.role_label ?? (g.role === 'owner' ? 'Dono' : 'Membro')).toLowerCase()}`}
                 divider={i < groups.length - 1}
                 chevron={false}
                 leading={
@@ -99,7 +115,7 @@ export default function Grupos() {
                 }
                 trailing={
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                    {g.invite_code ? (
+                    {g.invite_code && g.rules?.invite && g.invites_open !== false ? (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -110,9 +126,15 @@ export default function Grupos() {
                         {shared === g.id ? 'Copiado' : 'Convidar'}
                       </Button>
                     ) : null}
-                    <Button variant="accent" size="sm" onClick={() => selectGroup(g.id)}>
-                      Entrar
-                    </Button>
+                    {g.id === groupId && avulsa ? (
+                      <Button variant="secondary" size="sm" onClick={() => navigate('/grupo')}>
+                        Atual
+                      </Button>
+                    ) : (
+                      <Button variant="accent" size="sm" onClick={() => abrir(g.id)}>
+                        Entrar
+                      </Button>
+                    )}
                   </div>
                 }
               />

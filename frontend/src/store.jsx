@@ -101,6 +101,22 @@ export function AppProvider({ children }) {
     return gs
   }, [])
 
+  // Depois de sair de um grupo (ou excluí-lo): o app cai no próximo espaço da
+  // pessoa, ou na tela de criar/entrar quando não sobrou nenhum.
+  const forgetGroup = useCallback(async (removedId) => {
+    const gs = await refreshGroups()
+    const next = gs.find((g) => g.id !== removedId)?.id ?? null
+    if (!next) setState(null)
+    selectGroup(next)
+    return next
+  }, [refreshGroups, selectGroup])
+
+  // Papel, nome ou código mudou: a tela do grupo lê do `state`, a lista de
+  // grupos lê de `groups` — os dois precisam ver a mesma coisa.
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refresh(), refreshGroups()])
+  }, [refresh, refreshGroups])
+
   async function establishSession(t, u) {
     setToken(t)
     setTokenState(t)
@@ -160,6 +176,8 @@ export function AppProvider({ children }) {
         selectGroup,
         refresh,
         refreshGroups,
+        refreshAll,
+        forgetGroup,
         login,
         googleLogin,
         resetPassword,

@@ -14,18 +14,24 @@ export default function Confirmar({
   titulo,
   descricao,
   rotuloConfirmar = 'Apagar',
+  rotuloOcupado = 'Apagando…',
   onConfirmar,
   onFechar,
 }) {
   const [ocupado, setOcupado] = useState(false)
+  const [erro, setErro] = useState('')
 
   const confirmar = async () => {
     if (ocupado) return
     setOcupado(true)
+    setErro('')
     try {
       await onConfirmar()
       onFechar()
-    } catch {
+    } catch (e) {
+      // A folha continua aberta e diz por quê: recusar sem explicar parecia
+      // botão quebrado.
+      setErro(e?.message || 'Não deu certo. Tente de novo.')
       setOcupado(false)
     }
   }
@@ -46,7 +52,7 @@ export default function Confirmar({
             disabled={ocupado}
             style={{ background: 'var(--danger)' }}
           >
-            {ocupado ? 'Apagando…' : rotuloConfirmar}
+            {ocupado ? rotuloOcupado : rotuloConfirmar}
           </Button>
         </>
       }
@@ -61,6 +67,19 @@ export default function Confirmar({
       >
         {descricao}
       </p>
+      {erro ? (
+        <p
+          role="alert"
+          style={{
+            margin: 0,
+            fontFamily: 'var(--font-ui)',
+            fontSize: 'var(--fs-body-sm)',
+            color: 'var(--danger)',
+          }}
+        >
+          {erro}
+        </p>
+      ) : null}
     </Sheet>
   )
 }

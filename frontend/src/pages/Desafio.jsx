@@ -77,9 +77,19 @@ export default function Desafio() {
           <div style={{ display: 'flex', gap: 'var(--space-4)' }}>
             <Icon name="info" size={16} color="var(--warning)" />
             <p style={{ margin: 0, fontFamily: 'var(--font-ui)', fontSize: 'var(--fs-body-sm)', color: 'var(--text-secondary)' }}>
-              {AVISO_STATUS[status]} A janela é definida na configuração do espaço.
+              {AVISO_STATUS[status]}{' '}
+              {group?.is_admin
+                ? 'Você administra o grupo: encerre, mude a janela ou comece outro na configuração.'
+                : 'Quem administra o grupo define quando ele acontece.'}
             </p>
           </div>
+          {group?.is_admin ? (
+            <div style={{ marginTop: 'var(--space-5)' }}>
+              <Button variant="secondary" size="sm" iconLeft="settings" onClick={() => navigate('/grupo/config')}>
+                Configurar o desafio
+              </Button>
+            </div>
+          ) : null}
         </Card>
       )}
 

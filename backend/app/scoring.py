@@ -74,20 +74,60 @@ def merged_pool(settings, cat: str) -> dict:
     ai = _pool_of(settings, "challenge_pool", cat)
     own = _pool_of(settings, "custom_challenges", cat)
     only_own = bool(own.get("only")) and any(own.get(d) for d in DIFFICULTIES)
+    # O que quem administra tirou do sorteio não volta por nenhuma das fontes.
+    blocked = set(blocked_challenges(settings))
     out = {}
     for diff in DIFFICULTIES:
-        items = [] if only_own else list(base.get(diff, []))
+        items = [] if only_own else [t for t in base.get(diff, []) if t not in blocked]
         if not only_own:
             for t in (ai.get(diff, []) or []):
-                if isinstance(t, str) and t.strip() and t not in items:
+                if isinstance(t, str) and t.strip() and t not in items and t not in blocked:
                     items.append(t)
         for t in (own.get(diff, []) or []):
-            if isinstance(t, str) and t.strip() and t not in items:
+            if isinstance(t, str) and t.strip() and t not in items and t not in blocked:
                 items.append(t)
         out[diff] = items
     # Nunca deixa a área sem nenhum desafio (evita divisão por zero na seleção).
+    # Se o bloqueio esvaziou tudo, os fixos voltam: um dia sem desafio na área
+    # quebraria a tela de todo mundo, e a área pode ser desligada de propósito.
     if not any(out[d] for d in DIFFICULTIES):
         out = {d: list(base.get(d, [])) for d in DIFFICULTIES}
+    return out
+
+
+def blocked_challenges(settings) -> list[str]:
+    raw = getattr(settings, "blocked_challenges", None) or []
+    return [t for t in raw if isinstance(t, str)] if isinstance(raw, list) else []
+
+
+def challenge_catalog(settings, cat: str) -> list[dict]:
+    """Tudo o que pode cair numa área, com a origem e se está fora do sorteio.
+
+    É o que quem administra vê para decidir o que fica: sem enxergar o
+    catálogo, "controlar o desafio" se resumia a ligar e desligar áreas.
+    """
+    base = CHALLENGE_POOLS.get(cat, {})
+    ai = _pool_of(settings, "challenge_pool", cat)
+    own = _pool_of(settings, "custom_challenges", cat)
+    only_own = bool(own.get("only")) and any(own.get(d) for d in DIFFICULTIES)
+    blocked = set(blocked_challenges(settings))
+    out: list[dict] = []
+    vistos: set[str] = set()
+    fontes = [("grupo", own)] + ([] if only_own else [("app", base), ("ia", ai)])
+    for diff in DIFFICULTIES:
+        for origem, pool in fontes:
+            for t in (pool.get(diff, []) or []):
+                if not isinstance(t, str) or not t.strip() or t in vistos:
+                    continue
+                vistos.add(t)
+                out.append({
+                    "text": t,
+                    "difficulty": diff,
+                    "difficulty_label": DIFFICULTY_LABEL[diff],
+                    "points": DIFFICULTY_POINTS[diff],
+                    "source": origem,
+                    "blocked": t in blocked,
+                })
     return out
 
 

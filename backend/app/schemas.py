@@ -60,6 +60,45 @@ class GroupJoin(BaseModel):
     invite_code: str = Field(..., min_length=4, max_length=12)
 
 
+# --- administração do grupo -------------------------------------------------
+class GroupUpdate(BaseModel):
+    """Nome e porta de entrada do grupo (quem administra)."""
+
+    name: Optional[str] = Field(None, min_length=1, max_length=80)
+    invites_open: Optional[bool] = None
+
+
+class RoleUpdate(BaseModel):
+    """Dar ou tirar a administração de alguém (só o dono)."""
+
+    role: Literal["admin", "member"]
+
+
+class TransferOwnership(BaseModel):
+    membership_id: int
+
+
+class LeaveGroup(BaseModel):
+    """Quem fica com o grupo quando o dono sai (opcional: sem isso o app
+    escolhe quem já administra, senão quem está há mais tempo)."""
+
+    new_owner_id: Optional[int] = None
+
+
+class ChallengeRestart(BaseModel):
+    """Novo ciclo do desafio: começa agora (ou em `start`) e dura `days`."""
+
+    days: int = Field(30, ge=1, le=365)
+    start: Optional[str] = None
+
+
+class ChallengeBlock(BaseModel):
+    """Tira (ou devolve) um desafio do sorteio do grupo."""
+
+    text: str = Field(..., min_length=1, max_length=160)
+    blocked: bool = True
+
+
 # --- desafios / dia --------------------------------------------------------
 class MoodRequest(BaseModel):
     date: str
@@ -210,6 +249,8 @@ class SettingsUpdate(BaseModel):
     custom_challenges: Optional[dict] = None
     # Áreas desligadas (nomes de categoria)
     disabled_areas: Optional[list[str]] = None
+    # Desafios tirados do sorteio (textos exatos)
+    blocked_challenges: Optional[list[str]] = None
 
 
 # --- Fase 2: Calendário, Rotinas e Hábitos ---------------------------------

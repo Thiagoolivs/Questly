@@ -27,7 +27,7 @@ const SAIDA = process.env.QUESTLY_UI_OUT || '/tmp/questly-ui'
 mkdirSync(SAIDA, { recursive: true })
 
 const ROTAS = ['/', '/agenda', '/registrar', '/desafio', '/plano', '/treino', '/nutricao',
-               '/rotinas', '/habitos', '/grupo', '/grupo/config', '/feed', '/mural',
+               '/rotinas', '/habitos', '/grupo', '/grupo/config', '/grupo/pessoas', '/grupos', '/feed', '/mural',
                '/perfil', '/config', '/tarefas', '/conquistas', '/semana', '/chat']
 
 const browser = await lancar()
