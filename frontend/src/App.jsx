@@ -114,7 +114,10 @@ function Shell() {
             paddingBottom: 'calc(96px + env(safe-area-inset-bottom, 0px))',
             minHeight: '100vh',
             overflowY: 'auto',
-            WebkitOverflowScrolling: 'touch',
+            // Sem -webkit-overflow-scrolling: no iPhone ele transformava esta
+            // área num contexto de empilhamento, e tudo que flutua dentro dela
+            // (folhas, avisos, visualizador de foto) ficava embaixo da TabBar.
+            // Desde o iOS 13 a rolagem suave já é o padrão sem ele.
           }}
         >
           <Routes>
